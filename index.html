@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NFC Scan – Minimal demo</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,"Helvetica Neue",Arial; margin:0; padding:24px; background:#f6f7fb;}
+    .card{max-width:680px; margin:auto; background:#fff; border:1px solid #e5e7eb; border-radius:14px; padding:16px 16px 8px; box-shadow:0 6px 18px rgba(0,0,0,.06);}
+    h1{font-size:20px; margin:0 0 12px;}
+    button{appearance:none; border:0; border-radius:10px; padding:12px 16px; background:#2563eb; color:#fff; font-weight:600; font-size:14px; cursor:pointer;}
+    button:disabled{opacity:.6; cursor:default;}
+    .row{display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:12px;}
+    .muted{color:#6b7280; font-size:12px;}
+    pre{background:#0b1020; color:#e6edf3; padding:12px; border-radius:10px; overflow:auto; font-size:12px; line-height:1.4; max-height:260px;}
+    .ok{color:#166534; font-weight:600;}
+    .warn{color:#92400e; font-weight:600;}
+    .err{color:#991b1b; font-weight:600;}
+    .badge{display:inline-block; background:#eef2ff; color:#3730a3; border-radius:999px; padding:2px 8px; font-size:12px; font-weight:700;}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>NFC Scan – Minimal</h1>
+    <div class="row">
+      <button id="btnScan">Aktivér NFC-scan</button>
+      <span id="support" class="badge">Tjekker understøttelse…</span>
+    </div>
+    <div id="status" class="muted">Klar.</div>
+    <pre id="log"></pre>
+    <div class="muted">
+      Tips: Kræver Android + Chrome + HTTPS. Hvis du blev nægtet adgang, genindlæs siden og tryk knappen igen.
+    </div>
+  </div>
+
+  <script>
+    const $btn = document.getElementById('btnScan');
+    const $status = document.getElementById('status');
+    const $log = document.getElementById('log');
+    const $support = document.getElementById('support');
+
+    let controller = null;
+
+    // Understøttelse
+    if ('NDEFReader' in window) {
+      $support.textContent = 'Web NFC understøttet ✔';
+    } else {
+      $support.textContent = 'Web NFC ikke understøttet ✖';
+      $status.innerHTML = 'Denne enhed/browser ser ikke ud til at understøtte Web NFC. Brug Android + Chrome over HTTPS.';
+      $btn.disabled = true;
+    }
+
+    function appendLog(obj) {
+      const time = new Date().toISOString().slice(11,19);
+      $log.textContent = `[${time}] ${typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2)}\n` + $log.textContent;
+    }
+
+    function decodeTextRecord(record) {
+      try {
+        const dec = new TextDecoder(record.encoding || 'utf-8');
+        return dec.decode(record.data);
+      } catch {
+        return '(kunne ikke dekode tekst)';
+      }
+    }
+
+    function parseMessage(message) {
+      const out = [];
+      for (const rec of message.records || []) {
+        const item = { recordType: rec.recordType, mediaType: rec.mediaType || null, id: rec.id || null };
+        if (rec.recordType === 'text') {
+          item.text = decodeTextRecord(rec);
+        }
+        out.push(item);
+      }
+      return out;
+    }
+
+    async function startScan() {
+      if (!('NDEFReader' in window)) return;
+      try {
+        // Stop en evt. tidligere scan
+        try { controller?.abort(); } catch {}
+        controller = new AbortController();
+
+        const ndef = new NDEFReader();
+        $status.innerHTML = 'Scanner… hold et NFC-tag tæt på.';
+
+        // VIGTIGT: scan() SKAL kaldes som følge af klik (user gesture)
+        await ndef.scan({ signal: controller.signal });
+
+        ndef.onreading = (event) => {
+          const serial = event.serialNumber || '(ukendt)';
+          const records = parseMessage(event.message);
+          $status.innerHTML = `<span class="ok">Læst!</span> Serienr: <b>${serial}</b> – ${records.length} record(s).`;
+          appendLog({ serialNumber: serial, records });
+
+          // Eksempel: kig efter SKADAN-data hvis du bruger det
+          const skadan = records.find(r => r.recordType === 'text' && r.text && (r.text.startsWith('SKADAN|') || r.text.includes('"skadan":1')));
+          if (skadan) appendLog('SKADAN fundet: ' + skadan.text);
+        };
+
+        ndef.onreadingerror = () => {
+          $status.innerHTML = '<span class="warn">Kunne ikke læse – prøv igen.</span>';
+          appendLog('readingerror');
+        };
+
+      } catch (e) {
+        // De hyppigste fejl
+        if (e?.name === 'NotAllowedError') {
+          $status.innerHTML = '<span class="err">Adgang nægtet.</span> Tryk knappen igen for at give tilladelse.';
+        } else if (e?.name === 'SecurityError') {
+          $status.innerHTML = '<span class="err">SecurityError.</span> Kør siden via HTTPS i aktiv fane på Android/Chrome.';
+        } else if (e?.name === 'NotSupportedError') {
+          $status.innerHTML = '<span class="err">NFC ikke tilgængelig.</span> Tjek at NFC er slået til på enheden.';
+        } else {
+          $status.innerHTML = `<span class="err">NFC-fejl:</span> ${e.message || e}`;
+        }
+        appendLog(e);
+      }
+    }
+
+    $btn.addEventListener('click', startScan, { passive: true });
+  </script>
+</body>
+</html>
